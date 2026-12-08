@@ -1,0 +1,9 @@
+{
+  "id": "compute-dashboard",
+  "name": "Compute Dashboard",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "GPU machines, job queue and usage history from a compute registry, in a sidebar view with a status bar summary.",
+  "author": "Marcus Vroemen",
+  "isDesktopOnly": true
+}

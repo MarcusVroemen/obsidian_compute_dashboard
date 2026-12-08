@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compute</title>
+<style>
+  /* Colours follow the Obsidian theme when the plugin passes its variables; the fallbacks serve a standalone page. */
+  :root {
+    --surface-0: var(--background-primary, #f9f9f7); --surface-1: var(--background-secondary, #fcfcfb);
+    --line: var(--background-modifier-border, #e1e0d9); --axis: var(--background-modifier-border-hover, #c3c2b7);
+    --ink-1: var(--text-normal, #0b0b0b); --ink-2: var(--text-muted, #52514e); --ink-3: var(--text-faint, #898781);
+    --accent: var(--interactive-accent, #2a78d6); --radius: var(--radius-m, 6px);
+    --k-mine: #2a78d6; --k-llm: #eb6834; --k-step: #1baf7a; --k-other: #b5b3ab;
+    --good: #0ca30c; --good-text: #006300; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  }
+  :root[data-theme="dark"] { --k-mine: #3987e5; --k-llm: #d95926; --k-step: #199e70; --k-other: #5f5e58; --good-text: #0ca30c; color-scheme: dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      --surface-0: #0d0d0d; --surface-1: #1a1a19; --line: #2c2c2a; --axis: #383835;
+      --ink-1: #f0efec; --ink-2: #c3c2b7; --ink-3: #898781; --accent: #3987e5;
+      --k-mine: #3987e5; --k-llm: #d95926; --k-step: #199e70; --k-other: #5f5e58; --good-text: #0ca30c;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--surface-0); min-height: 100%; scrollbar-width: thin; scrollbar-color: var(--axis) transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--axis); border-radius: 6px; border: 2px solid var(--surface-0); } ::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+  body { margin: 0 auto; min-height: 100vh; padding: 16px 20px 40px; background: var(--surface-0); color: var(--ink-1);
+         font: 14px/1.45 var(--font-interface, -apple-system, "Segoe UI", system-ui, sans-serif); max-width: 1400px; }
+  @media (min-width: 1500px) { body { padding-left: 32px; padding-right: 32px; } }
+  h1 { font-size: 20px; margin: 0; }
+  header.toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 0 0 10px; }
+  button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  h2 { font-size: 16px; margin: 30px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 14px; margin: 0; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  .muted { color: var(--ink-2); } .faint { color: var(--ink-3); } .small { font-size: 12px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  button { font: inherit; font-size: 12px; color: var(--ink-1); background: var(--surface-1); border: 1px solid var(--line);
+           border-radius: var(--radius); padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); } button:disabled { opacity: .6; cursor: default; }
+  button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .panel { background: var(--surface-1); border: 1px solid var(--line); border-radius: calc(var(--radius) + 2px); padding: 12px 14px; margin-bottom: 12px; }
+  .phead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  table.hist td, table.hist th { white-space: nowrap; padding-right: 10px; } table.hist td:nth-child(2) { white-space: normal; word-break: break-all; }
+  tr.x { cursor: pointer; } tr.x:hover td { background: var(--surface-0); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .spec { border-bottom: 1px dotted var(--ink-3); cursor: help; font-weight: 600; }
+  .bar { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: var(--line); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--ink-2); border-radius: 3px; }
+  .slot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 2px 0 0; border: 1px solid var(--ink-3); }
+  .slot.used { background: var(--ink-3); } .slot.mine { background: var(--k-mine); border-color: var(--k-mine); }
+  .chip { display: inline-block; font-size: 12px; padding: 0 7px; border-radius: 4px; margin: 1px 4px 1px 0; border-left: 4px solid; background: var(--surface-0); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin: 4px 0 8px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c); border: var(--b, 0); }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  /* compact mode: narrow panel */
+  body.compact { padding: 10px 10px 30px; font-size: 13px; }
+  body.compact h2 { margin: 18px 0 8px; } body.compact header .small:not(#meta), body.compact #meta { display: none; }
+  body.compact header { gap: 6px 10px; align-items: center; } body.compact #hist table, body.compact #hist .legend, body.compact #hist .panel .small.faint { display: none; }
+  body.compact #controls button[data-shift], body.compact #controls button[data-now], body.compact #controls > span { display: none; }
+  body.compact { overflow-x: hidden; } body.compact svg { max-width: 100%; height: auto; } body.compact .panel { max-width: 100%; }
+  .cp { padding: 9px 11px; margin-bottom: 8px; } .cp .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .cp .row + .row { margin-top: 3px; } .cp .name { font-weight: 600; } .cp .num { font-variant-numeric: tabular-nums; }
+  .cp .job { font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .phead .pgroup { margin-left: auto; font-size: 11px; color: var(--ink-2); background: transparent; }
+  .phead .pgroup:hover { color: var(--accent); border-color: var(--accent); }
+  .panel.collapsed .pgroup { display: none; }
+  .ctitle { cursor: pointer; } .ctitle:hover { color: var(--accent); } .panel.collapsed .phead { margin-bottom: 0; } .pbody[hidden] { display: none; }
+  summary { cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; }
+  .qhead:hover b { color: var(--accent); }
+  svg text { font: 11px var(--font-interface, -apple-system, "Segoe UI", system-ui, sans-serif); fill: var(--ink-2); }
+  svg .lane-label { fill: var(--ink-1); font-size: 12px; }
+  #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--ink-1); border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); max-width: 380px; display: none; }
+  #tip b { font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="toolbar">
+  <span class="small muted" id="meta"></span>
+  <button id="refresh" class="primary">Refresh</button>
+</header>
+
+<div id="now"></div>
+
+<h2>History</h2>
+<div class="controls" id="controls"></div>
+<div id="hist"></div>
+<div id="tip"></div>
+
+<script>
+let DATA = /*DATA*/null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const vaultApp = () => [window.app, window.parent && window.parent.app, window.top && window.top.app].find(a => a && a.vault);
+const nodeReq = () => [window.require, window.parent && window.parent.require, window.top && window.top.require].find(f => typeof f === 'function');
+const KIND = { mine: ['Your job', 'var(--k-mine)'], llm: ['LLM serving', 'var(--k-llm)'], step: ['Step job', 'var(--k-step)'], other: ['Other user', 'var(--k-other)'] };
+const STATE = { COMPLETED: 'var(--good)', RUNNING: 'var(--k-mine)', FAILED: 'var(--critical)', OUT_OF_MEMORY: 'var(--critical)', NODE_FAIL: 'var(--critical)',
+                TIMEOUT: 'var(--serious)', CANCELLED: 'var(--serious)', PENDING: 'var(--ink-3)' };
+const GB = mb => mb == null ? '-' : (mb / 1024 >= 10 ? Math.round(mb / 1024) : (mb / 1024).toFixed(1)) + ' GB';
+const D = m => new Date(m * 60000);
+const p2 = n => String(n).padStart(2, '0');
+const fmt = (m, withDay = true) => { const d = D(m); return (withDay ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ` : '') + `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const dur = mins => mins < 60 ? `${mins} min` : mins < 2880 ? `${Math.floor(mins / 60)} h ${p2(mins % 60)}` : `${(mins / 1440).toFixed(1)} d`;
+const parseT = s => s && /^\d{4}-\d\d-\d\d/.test(s) ? Math.floor(new Date(s.replace(' ', 'T')).getTime() / 60000) : null;
+
+function specOf(name) {
+  const k = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return (DATA.specs || []).find(s => { try { return new RegExp(s.pattern).test(k) || s.name === name; } catch (e) { return false; } }) || null;
+}
+function specSpan(name) {
+  const s = specOf(name);
+  if (!s) return `<b>${esc(name)}</b>`;
+  const t = `${s.name}\nMemory: ${s.vram_gb} GB${s.unified ? ' (shared with the CPU)' : ''}\nBandwidth: ${s.bw}\nFP32: ${s.fp32 == null ? '-' : s.fp32 + ' TFLOPS'}\nTensor: ${s.tensor}\nBF16: ${s.bf16 ? 'yes' : 'no'}\n(vendor peak figures${s.est ? '; ranking value is an estimate' : ''})`;
+  return `<span class="spec" title="${esc(t)}">${esc(s.name)}</span>`;
+}
+
+// ---------------- tooltip ----------------
+const tip = $('#tip');
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block';
+  const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8), y = Math.min(e.clientY + 14, window.innerHeight - tip.offsetHeight - 8);
+  tip.style.left = x + 'px'; tip.style.top = y + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+
+// ---------------- Now ----------------
+const order = m => ({ local: 0, ssh: 1, slurm: 2 }[m.kind] ?? 3);
+const machines = () => [...DATA.machines].sort((a, b) => order(a) - order(b));
+const openJobs = id => DATA.jobs.filter(j => j.machine === id && j.open);
+const chip = j => `<span class="chip" style="border-color:${KIND[j.kind][1]}" title="${esc(j.cmd || '')}">${esc(j.job)}${j.user !== 'me' && j.user !== 'ollama' ? ' (' + esc(j.user) + ')' : ''}</span>`;
+
+function policyBadge(m) {
+  const txt = { free: 'free to use', shared: 'shared: follow the rules', permission: m.allowed ? 'permission given' : 'needs permission', never: 'monitor only' }[m.use] || m.use;
+  return `<span class="badge" title="${esc(m.rules || '')}">${esc(txt)}</span>`;
+}
+function vpnNote(m) {
+  // Quiet note: this machine is reached through eduVPN.
+  if (!m.vpn || !DATA.vpn) return '';
+  const v = DATA.vpn;
+  return v.connected ? `<span class="small faint" title="${esc(m.vpn)}">· via eduVPN until ${esc((v.expires || '').slice(11))}</span>`
+                     : (m.reachable ? '' : `<span class="small" style="color:var(--serious)" title="${esc(m.vpn)}">· eduVPN down: renew it in the eduVPN app</span>`);
+}
+function reachLine(m) {
+  return reachLine0(m) + ' ' + vpnNote(m);
+}
+function reachLine0(m) {
+  return m.reachable ? `<span class="small"><span class="dot" style="background:var(--good)"></span>online, checked ${esc(m.checked)}</span>`
+                     : `<span class="small" style="color:var(--critical)"><span class="dot" style="background:var(--critical)"></span>unreachable${m.last_seen ? ', last seen ' + esc(m.last_seen) : ''}</span>`;
+}
+function busy24(id) {
+  const s = (DATA.series[id] || []).filter(p => p[0] >= DATA.now_min - 1440);
+  if (!s.length) return '';
+  const b = s.filter(p => p[1] != null && p[1] >= 10).length;
+  return `GPU busy ${Math.round(100 * b / s.length)}% of the ${dur(s.length)} sampled in the last 24 h.`;
+}
+
+function nodePanel(m) {
+  const claims = DATA.active_claims.filter(c => c.machine === m.id);
+  let body = '';
+  if (m.reachable) {
+    const jobs = openJobs(m.id);
+    const rows = (m.gpus || []).map(g => {
+      const js = jobs.filter(j => !j.gpus.length || j.gpus.includes(g.index));
+      const run = js.length ? js.map(chip).join('') : Object.keys(g.users || {}).length ? esc(Object.keys(g.users).join(', ')) : '<span class="faint">nothing</span>';
+      const cl = claims.filter(c => c.gpu === g.index).map(c => {
+        const size = c.vram_gb ? `${c.vram_gb} GB` : (c.granted_gb ? `whole GPU (${c.granted_gb} GB)` : 'whole GPU');
+        return c.reserve ? `<div class="small">${esc(c.job)}: ${size} <span class="faint">reserved while it runs</span></div>`
+                         : `<div class="small">${esc(c.job)}: ${size} until ${esc((c.until || '').slice(11))}<br><span class="faint">${esc(c.by)}</span></div>`; }).join('');
+      const pct = Math.max(0, Math.min(100, g.util || 0));  // the bar shows GPU use, the same figure as the number
+      return `<tr><td>${specSpan(g.spec || g.name)}${m.gpus.length > 1 ? ` <span class="faint">#${g.index}</span>` : ''}</td>
+        <td><span class="bar"><i style="width:${pct}%"></i></span>${GB(g.mem_used_mb)} of ${GB(g.mem_total_mb)}${g.unified ? ' <span class="faint">(shared with CPU)</span>' : ''}</td>
+        <td class="num">${g.util == null ? '-' : g.util + '%'}</td><td>${run}</td><td>${cl || '<span class="faint">-</span>'}</td></tr>`;
+    }).join('');
+    body = `<table><thead><tr><th>GPU</th><th>Memory</th><th class="num">Use</th><th>Running now</th><th>Claim</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="small muted" style="margin-top:6px">${m.host_mem && m.host_mem.total_mb ? `Host memory: ${GB(m.host_mem.avail_mb)} available of ${GB(m.host_mem.total_mb)}. ` : ''}
+      ${m.ollama && m.ollama.length ? `Ollama models loaded: ${esc(m.ollama.join(', '))}. ` : ''}${busy24(m.id)}</div>`;
+  } else {
+    body = `<div class="small muted">${esc(m.error || '')}</div><div class="small muted">${busy24(m.id)}</div>`;
+  }
+  body += storageBlock(m) + queueBlock(m);
+  const perm = DATA.vault_rel_permission[m.id];
+  const permLine = perm ? `<div class="small" style="margin-top:6px">Experiments by agents: ${m.allowed ? '<b style="color:var(--good-text)">allowed</b>' : 'not allowed'}
+      <button data-perm="${esc(m.id)}" style="margin-left:6px">${m.allowed ? 'Withdraw permission' : 'Allow'}</button> <span class="faint" id="perm-msg-${esc(m.id)}"></span></div>` : '';
+  return `<div class="panel"><div class="phead"><h3>${esc(m.label)}</h3>${policyBadge(m)}${reachLine(m)}
+      </div>
+      ${body}${permLine}</div>`;
+}
+
+function progCell(pr, state) {
+  if (!pr) return '<span class="faint">-</span>';
+  const has = pr.done != null && pr.total;
+  const pct = has ? Math.min(100, Math.round(100 * pr.done / pr.total)) : 0;
+  return (has ? `<span class="bar"><i style="width:${pct}%;background:var(--k-mine)"></i></span>${pr.done} of ${pr.total}` : '') +
+    (state === 'running' && pr.eta ? `<br><span class="small">expected end <b>${esc(pr.eta.slice(5))}</b></span>` : '') +
+    (pr.last_line ? `<br><span class="small faint" title="${esc(pr.log || '')}">${esc(pr.last_line.slice(0, 90))}${pr.log_age_min > 15 && state === 'running' ? ` (log quiet for ${pr.log_age_min} min)` : ''}</span>` : '');
+}
+const STATES = ['running', 'queued', 'done', 'failed', 'cancelled'];
+const QUI = Object.assign({ hide: false, states: STATES.slice(), sort: 'state', dir: 1, fopen: false }, JSON.parse(localStorage.getItem('queueUI') || '{}'));
+function qset(k, v) { QUI[k] = v; localStorage.setItem('queueUI', JSON.stringify(QUI)); renderNow(); }
+function qsort(k) { if (QUI.sort === k) QUI.dir = -QUI.dir; else { QUI.sort = k; QUI.dir = 1; } qset('sort', k); }
+function qstate(st, on) { QUI.states = STATES.filter(x => x === st ? on : QUI.states.includes(x)); qset('states', QUI.states); }
+const FUNNEL = '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px"><path d="M1 2h14l-5.5 6.5V14l-3-1.5V8.5z"/></svg>';
+const QKEY = {
+  state: x => ({ running: 0, queued: 1 }[x.state] ?? 2), job: x => (x.job || '').toLowerCase(),
+  when: x => (x.state === 'queued' ? x.added : x.start) || '', progress: x => x.prog && x.prog.total ? (x.prog.done || 0) / x.prog.total : -1 };
+function queueBlock(m) {
+  const q = (DATA.queue || []).filter(x => x.machine === m.id);
+  const cl = DATA.active_claims.filter(c => c.machine === m.id && c.prog && !c.queue).map(c => ({ state: 'running', job: c.job, by: c.by, start: c.start, prog: c.prog, claim: 1 }));
+  if (!q.length && !cl.length) return m.kind === 'local' ? '<div class="small faint" style="margin-top:6px">Queue: empty.</div>' : '';
+  const all = q.concat(cl), hiddenN = all.length - all.filter(x => QUI.states.includes(x.state)).length;
+  const arrow = QUI.dir > 0 ? ' ▲' : ' ▼';
+  const head = `<div class="small qhead" style="margin-top:10px;cursor:pointer" onclick="qset('hide',${!QUI.hide})" title="Click to ${QUI.hide ? 'show' : 'hide'}"><b>Queue and job progress</b> <span class="faint">(${QUI.hide ? all.length + ' items hidden' : 'compute.py queue add ...; finished jobs stay 3 days'})</span></div>`;
+  if (QUI.hide) return head;
+  const k = QKEY[QUI.sort] || QKEY.state;
+  const rows = all.filter(x => QUI.states.includes(x.state)).sort((x, y) => {
+    const a = k(x), b = k(y), c = typeof a === 'number' ? a - b : String(a).localeCompare(String(b));
+    return QUI.dir * (c || (y.added || y.start || '').localeCompare(x.added || x.start || '')); }).map(x => {
+    const col = { running: 'var(--k-mine)', queued: 'var(--ink-3)', done: 'var(--good)', failed: 'var(--critical)', cancelled: 'var(--serious)' }[x.state];
+    if (x.claim) return `<tr><td><span class="dot" style="background:${col}"></span>claimed</td><td><b>${esc(x.job)}</b><br><span class="small faint">${esc(x.by)}</span></td>
+      <td class="small">${esc(x.start.slice(5))} to now</td><td>${progCell(x.prog, 'running')}</td></tr>`;
+    const when = x.state === 'queued' ? `added ${esc(x.added.slice(5))}` : `${esc((x.start || '').slice(5))} to ${x.end ? esc(x.end.slice(5)) : 'now'}`;
+    return `<tr><td><span class="dot" style="background:${col}"></span>${esc(x.state)}${x.exit != null && x.exit !== 0 ? ` (exit ${x.exit})` : ''}</td><td><b>${esc(x.job)}</b><br><span class="small faint">${esc(x.id)} · ${esc(x.by || '')}</span></td>
+      <td class="small">${when}</td><td>${x.state === 'queued' ? `<span class="small faint">${esc(x.wait || 'waiting for its turn')}</span>` : progCell(x.prog, x.state)}</td></tr>`;
+  }).join('');
+  const th = (key, t) => `<th style="cursor:pointer;white-space:nowrap" onclick="qsort('${key}')" title="Sort by ${t.toLowerCase()}">${t}${QUI.sort === key ? arrow : ''}</th>`;
+  const pop = QUI.fopen ? `<div style="position:absolute;z-index:5;background:var(--surface,#fff);border:1px solid var(--line,#ccc);border-radius:6px;padding:6px 10px;font-weight:400;box-shadow:0 2px 8px rgba(0,0,0,.2)">
+    ${STATES.map(st => `<label style="display:block;white-space:nowrap"><input type="checkbox" ${QUI.states.includes(st) ? 'checked' : ''} onchange="qstate('${st}',this.checked)"> ${st}</label>`).join('')}</div>` : '';
+  const corner = `<th style="width:1%;white-space:nowrap;position:relative"><span style="cursor:pointer;${hiddenN ? 'color:var(--accent)' : ''}" onclick="event.stopPropagation();qset('fopen',${!QUI.fopen})" title="Filter by state${hiddenN ? ' (' + hiddenN + ' hidden)' : ''}">${FUNNEL}</span>${pop}</th>`;
+  return head + `<table class="small"><thead><tr>${corner}${th('job', 'Job')}${th('when', 'When')}${th('progress', 'Progress')}</tr><tr class="sub"><th colspan="4" class="faint" style="font-weight:400;cursor:pointer" onclick="qsort('state')">${QUI.sort === 'state' ? 'sorted by state' + arrow : 'sort by state'}${hiddenN ? `, ${hiddenN} hidden by filter` : ''}</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function fmtB(b) { return b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? Math.round(b / 2 ** 30) + ' GB' : Math.round(b / 2 ** 20) + ' MB'; }
+function storageBlock(m) {
+  const st = m.storage; if (!st || !st.items || !st.items.length) return '';
+  const rows = st.items.map(i => {
+    const pct = Math.round(100 * i.used / i.total);
+    const own = i.own != null ? ` <b>${fmtB(i.own)}</b> here` : '';
+    const parts = (i.parts || []).slice(0, 5).map(([n, b]) => `${esc(n)} ${fmtB(b)}`).join(', ');
+    return `<tr><td>${esc(i.label)}</td><td><span class="bar"><i style="width:${pct}%"></i></span>${fmtB(i.used)} of ${fmtB(i.total)}${i.label.startsWith('Home') ? ' <span class="faint">(whole shared filesystem)</span>' : ''}</td>
+      <td class="small">${fmtB(i.avail)} free${own}${parts ? `<br><span class="faint">${parts}</span>` : ''}</td></tr>`;
+  }).join('');
+  return `<details style="margin-top:8px"><summary class="small"><b>Storage</b> <span class="faint">(rough, updated ${esc(st.t.slice(5))}, about every 6 h)</span></summary>
+    <table class="small"><tbody>${rows}</tbody></table></details>`;
+}
+
+const openRows = new Set();
+function hpcPanel(m) {
+  if (!m.reachable) return `<div class="panel"><div class="phead"><h3>${esc(m.label)}</h3>${policyBadge(m)}${reachLine(m)}</div><div class="small muted">${esc(m.error || '')}</div></div>`;
+  const rows = (m.summary || []).map((s, i) => {
+    const nodes = (m.nodes || []).filter(n => n.partition === s.partition && n.gpu === s.type);
+    const names = nodes.map(n => n.node);
+    const used = s.total - s.free, mine = s.mine;
+    const slots = Array.from({ length: s.total }, (_, k) => `<span class="slot ${k < mine ? 'mine' : k < used ? 'used' : ''}"></span>`).join('');
+    const users = {};
+    (m.running || []).filter(r => names.includes(r.node) && r.gpus > 0).forEach(r => { const u = users[r.user] = users[r.user] || { g: 0, j: 0, left: [], name: r.name }; u.g += r.gpus; u.j++; u.left.push(r.left); });
+    const id = 'hpc-' + i, open = openRows.has(id);
+    const ur = Object.entries(users).sort((a, b) => b[1].g - a[1].g).map(([u, x]) => {
+      const me = u === m.me; return `<tr${me ? ' style="color:var(--accent);font-weight:600"' : ''}><td>${esc((x.name || u))}</td><td class="num">${x.g}</td><td class="num">${x.j}</td><td>${esc(x.left.sort()[0] || '')}</td></tr>`; }).join('');
+    const detail = open ? `<tr><td colspan="6">${ur ? `<table class="small" style="width:auto"><thead><tr><th>User</th><th class="num">GPUs</th><th class="num">Jobs</th><th>First ends in</th></tr></thead><tbody>${ur}</tbody></table>` : '<span class="small faint">Nobody uses these GPUs now.</span>'}
+      <div class="small faint">Nodes: ${esc(nodes.map(n => `${n.node} (${n.free} free, ${GB(n.mem_free_mb)} host memory free, ${n.state})`).join('; '))}</div></td></tr>` : '';
+    return `<tr class="x" data-row="${id}"><td>${specSpan(s.spec || s.type)}</td><td><code>${esc(s.partition)}</code></td>
+      <td title="${s.free} of ${s.total} free">${slots}</td><td class="num">${s.pending || 0}</td><td class="num">${mine ? `<b style="color:var(--accent)">${mine}</b>` : 0}</td>
+      <td class="small">${s.free ? GB(s.mem_free_mb) : '-'}</td></tr>${detail}`;
+  }).join('');
+  const jobs = (m.jobs || []).map(j => `<tr><td>${esc(j.id)}</td><td>${esc(j.name)}</td><td>${esc(j.state)}</td><td>${esc(j.time)}</td><td><code>${esc(j.partition)}</code></td><td class="small">${esc(j.reason)}</td></tr>`).join('');
+  return `<div class="panel"><div class="phead"><h3>${esc(m.label)}</h3>${policyBadge(m)}${reachLine(m)}</div>
+    <table><thead><tr><th>GPU</th><th>Partition</th><th>Free now</th><th class="num">Waiting jobs</th><th class="num">Yours</th><th>Host memory free (best node)</th></tr></thead><tbody>${rows}</tbody></table>
+    ${storageBlock(m)}
+    <div class="small qhead" style="margin-top:8px;cursor:pointer" data-qcol="1"><b>Your jobs in the queue now</b>${jobs ? ` <span class="faint">(${(m.jobs || []).length})</span>` : ''}</div>
+    ${jobs && !COL.has('hpc-jobs') ? `<table class="small"><thead><tr><th>ID</th><th>Name</th><th>State</th><th>Time</th><th>Partition</th><th>Reason or node</th></tr></thead><tbody>${jobs}</tbody></table>` : '<div class="small faint">None.</div>'}
+    </div>`;
+}
+
+const COL = new Set(JSON.parse(localStorage.getItem('collapsed') || '[]'));
+function collapsible(panel, key) {
+  const head = panel.querySelector('.phead'); if (!head) return;
+  const body = document.createElement('div'); body.className = 'pbody';
+  while (head.nextSibling) body.appendChild(head.nextSibling);
+  panel.appendChild(body);
+  const h = head.querySelector('h3'); h.classList.add('ctitle');
+  const set = c => { panel.classList.toggle('collapsed', c); body.hidden = c; h.title = c ? 'Click to expand' : 'Click to collapse'; };
+  set(COL.has(key));
+  h.onclick = () => { const c = !COL.has(key); c ? COL.add(key) : COL.delete(key); localStorage.setItem('collapsed', JSON.stringify([...COL])); set(c); };
+}
+const isCompact = () => document.documentElement.clientWidth < 560;
+function compactPanel(m) {
+  const dot = c => `<span class="dot" style="background:${c};margin-right:6px"></span>`;
+  if (!m.reachable) return `<div class="panel cp"><div class="row"><span class="name">${dot('var(--critical)')}${esc(m.label)}</span><span class="small" style="color:var(--critical)">offline</span></div></div>`;
+  let body = '';
+  if (m.kind === 'slurm') {
+    const tot = (m.summary || []).reduce((a, x) => a + (x.free || 0), 0);
+    body = `<div class="row"><span class="small muted">${tot} GPUs free</span><span class="small muted">${(m.jobs || []).length} of your jobs</span></div>` +
+      (m.summary || []).filter(x => x.free || x.mine).map(x => `<div class="job"><span>${esc(x.spec || x.type)}</span><span class="faint">${x.free} of ${x.total} free${x.mine ? ', ' + x.mine + ' yours' : ''}</span></div>`).join('');
+  } else {
+    body = (m.gpus || []).map(g => {
+      const js = openJobs(m.id).filter(j => !j.gpus.length || j.gpus.includes(g.index));
+      const pct = Math.max(0, Math.min(100, g.util || 0));  // the bar shows GPU use, the same figure as the number
+      return `<div class="row"><span class="small muted">${esc(g.spec || g.name)}</span><span class="small num">${g.util == null ? '-' : g.util + '%'} use · ${GB(g.mem_used_mb)} of ${GB(g.mem_total_mb)}</span></div>
+        <div class="bar" style="width:100%;margin:3px 0" title="GPU use ${pct}%"><i style="width:${pct}%"></i></div>` +
+        (js.length ? js.map(j => `<div class="job">${dot(KIND[j.kind][1])}${esc(j.job)}</div>`).join('') : '');
+    }).join('');
+  }
+  const q = (DATA.queue || []).filter(x => x.machine === m.id && (x.state === 'running' || x.state === 'queued'));
+  body += q.map(x => `<div class="job">${dot(x.state === 'running' ? 'var(--k-mine)' : 'var(--ink-3)')}${esc(x.job)}<span class="faint">${esc(x.state)}${x.prog && x.prog.total ? ' ' + Math.round(100 * (x.prog.done || 0) / x.prog.total) + '%' : ''}</span></div>`).join('');
+  return `<div class="panel cp"><div class="row"><span class="name">${dot('var(--good)')}${esc(m.label)}</span></div>${body}</div>`;
+}
+let lastCompact = null;
+function renderNow() {
+  const c = isCompact(); document.body.classList.toggle('compact', c); lastCompact = c;
+  $('#now').innerHTML = machines().map(m => c ? compactPanel(m) : (m.kind === 'slurm' ? hpcPanel(m) : nodePanel(m))).join('');
+  if (!c) document.querySelectorAll('#now > .panel').forEach((pn, i) => collapsible(pn, 'n-' + machines()[i].id));
+  if (c) return;
+  document.querySelectorAll('#now [data-qcol]').forEach(h => h.onclick = () => { COL.has('hpc-jobs') ? COL.delete('hpc-jobs') : COL.add('hpc-jobs'); localStorage.setItem('collapsed', JSON.stringify([...COL])); renderNow(); });
+  document.querySelectorAll('#now tr.x').forEach(tr => tr.onclick = () => { const id = tr.dataset.row; openRows.has(id) ? openRows.delete(id) : openRows.add(id); renderNow(); });
+  document.querySelectorAll('[data-perm]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.perm, m = DATA.machines.find(x => x.id === id), f = DATA.vault_rel_permission[id], ok = !m.allowed, a = vaultApp();
+    const stamp = new Date(); const t = `${stamp.getFullYear()}-${p2(stamp.getMonth() + 1)}-${p2(stamp.getDate())} ${p2(stamp.getHours())}:${p2(stamp.getMinutes())}`;
+    try {
+      // Change only the frontmatter lines; keep the rest of the note.
+      let txt = (await a.vault.adapter.exists(f)) ? await a.vault.adapter.read(f)
+        : `---\nallowed: false\n---\n# GPU permission (${m.label})\n\nAgents may run experiments on this GPU only when allowed is true.\n`;
+      txt = txt.replace(/^allowed:.*$/m, `allowed: ${ok}`);
+      txt = /^since:.*$/m.test(txt) ? txt.replace(/^since:.*$/m, `since: ${t}`) : txt.replace(/^allowed:.*$/m, `$&\nsince: ${t}`);
+      txt = /^by:.*$/m.test(txt) ? txt.replace(/^by:.*$/m, 'by: user (Compute dashboard button)') : txt.replace(/^since:.*$/m, '$&\nby: user (Compute dashboard button)');
+      await a.vault.adapter.write(f, txt); m.allowed = ok; renderNow(); }
+    catch (e) { $('#perm-msg-' + id).textContent = `Set allowed: ${ok} in ${f}`; }
+  });
+}
+
+// ---------------- History ----------------
+let span = 720, endMin = null;
+function controls() {
+  const ranges = [[720, '12 hours'], [1440, '1 day'], [4320, '3 days'], [10080, '7 days']].filter(r => r[0] <= DATA.days * 1440);
+  const end = endMin ?? DATA.now_min;
+  $('#controls').innerHTML = ranges.map(([v, l]) => `<button data-span="${v}" class="${v === span ? 'on' : ''}">${l}</button>`).join('') +
+    `<span style="width:10px"></span><button data-shift="-1" title="Earlier">earlier</button><button data-shift="1" title="Later">later</button><button data-now="1">now</button>
+     <span class="small muted">${fmt(end - span)} to ${fmt(end)}</span>`;
+  document.querySelectorAll('[data-span]').forEach(b => b.onclick = () => { span = +b.dataset.span; renderHist(); });
+  document.querySelectorAll('[data-shift]').forEach(b => b.onclick = () => {
+    const e = (endMin ?? DATA.now_min) + (+b.dataset.shift) * span / 2;
+    endMin = Math.min(DATA.now_min, Math.max(DATA.now_min - DATA.days * 1440 + span, e)); if (endMin === DATA.now_min) endMin = null; renderHist(); });
+  document.querySelectorAll('[data-now]').forEach(b => b.onclick = () => { endMin = null; renderHist(); });
+}
+
+function ticks(t0, t1) {
+  const r = t1 - t0, w = isCompact() ? 2 : 1, step = (r <= 720 ? 120 : r <= 1440 ? 180 : r <= 4320 ? 720 : 1440) * (r <= 1440 && w > 1 ? 2 : r <= 4320 && w > 1 ? 2 : 1);
+  const out = []; const d = D(t0); d.setMinutes(0, 0, 0); if (step >= 1440) d.setHours(0);
+  let m = Math.floor(d.getTime() / 60000); while (m < t0) m += 60;
+  for (; m <= t1; m += 60) { const x = D(m); const mm = x.getHours() * 60; if (step >= 1440 ? x.getHours() === 0 : mm % step === 0) out.push(m); }
+  return out;
+}
+const tickLabel = (m, r) => { const d = D(m); return r <= 1440 ? `${p2(d.getHours())}:00` : (d.getHours() === 0 ? `${p2(d.getDate())}-${p2(d.getMonth() + 1)}` : `${p2(d.getHours())}:00`); };
+
+let GROUP = new Set(JSON.parse(localStorage.getItem('groupRunsBy') || '[]'));
+function toggleGroup(id) { GROUP.has(id) ? GROUP.delete(id) : GROUP.add(id); localStorage.setItem('groupRunsBy', JSON.stringify([...GROUP])); renderHist(); }
+function timeline(id, title, lanes, series, t0, t1, opts = {}) {
+  // lanes: [{label, sub, bars:[{s,e,color,dash,tip}]}]; series: [[min, util, mem, avail]] or null
+  const host = document.createElement('div'); host.className = 'panel';
+  const cmp = isCompact(), W = Math.max(cmp ? 240 : 520, ($('#hist').clientWidth || 1000) - (cmp ? 26 : 34)), LW = cmp ? 84 : 150, R = W - 18, PW = R - LW;
+  const X = m => LW + (m - t0) / (t1 - t0) * PW;
+  const UH = series ? 64 : 0, top = 18, laneH = 20, H = top + UH + (series ? 22 : 4) + Math.max(1, lanes.length) * laneH + 6;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block;max-width:100%;height:auto">`;
+  const tk = ticks(t0, t1);
+  tk.forEach(m => { svg += `<line x1="${X(m)}" x2="${X(m)}" y1="${top - 4}" y2="${H - 4}" stroke="var(--line)" stroke-width="1"/><text x="${X(m)}" y="${top - 7}" text-anchor="middle">${tickLabel(m, t1 - t0)}</text>`; });
+  const nowX = X(DATA.now_min); if (DATA.now_min <= t1) svg += `<line x1="${nowX}" x2="${nowX}" y1="${top - 4}" y2="${H - 4}" stroke="var(--ink-3)" stroke-dasharray="3 3"/>`;
+  if (series) {
+    const y0 = top + UH, Y = u => y0 - (u / 100) * (UH - 4);
+    [0, 50, 100].forEach(u => { svg += `<line x1="${LW}" x2="${R}" y1="${Y(u)}" y2="${Y(u)}" stroke="var(--line)"/><text x="${LW - 4}" y="${Y(u) + 4}" text-anchor="end">${u}%</text>`; });
+    svg += `<text class="lane-label" x="0" y="${top + 14}">GPU use</text>`;
+    let d = '', prev = null; const pts = series.filter(p => p[0] >= t0 && p[0] <= t1 && p[1] != null);
+    const stepW = Math.max(1, Math.ceil((t1 - t0) / PW)); // minutes per pixel: keep the max per pixel
+    const bucket = new Map(); pts.forEach(p => { const k = Math.floor((p[0] - t0) / stepW); const b = bucket.get(k); if (!b || p[1] > b[1]) bucket.set(k, [p[0], p[1]]); });
+    const gapMin = Math.max(3, 2 * stepW), bs = [...bucket.values()].sort((a, b) => a[0] - b[0]);
+    bs.forEach((p, i) => {
+      const startSeg = prev == null || p[0] - prev > gapMin, endSeg = i === bs.length - 1 || bs[i + 1][0] - p[0] > gapMin;
+      d += (startSeg ? 'M' : 'L') + `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`; prev = p[0];
+      if (startSeg && endSeg) svg += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="2" fill="var(--ink-2)"/>`; // isolated sample
+    });
+    svg += `<path d="${d}" fill="none" stroke="var(--ink-2)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    svg += `<line x1="${LW}" x2="${R}" y1="${y0}" y2="${y0}" stroke="var(--axis)"/>`;
+    svg += `<line class="xh" x1="0" x2="0" y1="${top}" y2="${H - 4}" stroke="var(--ink-3)" visibility="hidden"/>`;
+    svg += `<rect class="hover" x="${LW}" y="${top}" width="${PW}" height="${UH}" fill="transparent"/>`;
+  }
+  const ly = top + UH + (series ? 22 : 4);
+  lanes.forEach((ln, i) => {
+    const y = ly + i * laneH;
+    svg += `<text class="lane-label" x="0" y="${y + 13}"><title>${esc(ln.label)}</title>${esc(ln.label.length > (cmp ? 12 : 21) ? ln.label.slice(0, cmp ? 11 : 20) + '…' : ln.label)}</text>`;
+    if (ln.sub) svg += `<text x="${LW - 6}" y="${y + 13}" text-anchor="end">${esc(ln.sub)}</text>`;
+    ln.bars.forEach((b, k) => {
+      const x1 = Math.max(LW, X(b.s)), x2 = Math.min(R, X(b.e)), w = Math.max(3, x2 - x1);
+      if (x2 < LW || x1 > R) return;
+      svg += b.dash ? `<rect x="${x1}" y="${y + 3}" width="${w}" height="${laneH - 6}" rx="3" fill="none" stroke="var(--ink-2)" stroke-dasharray="3 2" data-tip="${esc(b.tip)}"/>`
+                    : `<rect x="${x1}" y="${y + 3}" width="${w}" height="${laneH - 6}" rx="3" fill="${b.color}" data-tip="${esc(b.tip)}"/>`;
+    });
+  });
+  if (!lanes.length) svg += `<text x="${LW}" y="${ly + 13}">${esc(opts.empty || 'No jobs in this period.')}</text>`;
+  svg += '</svg>';
+  host.innerHTML = `<div class="phead"><h3>${esc(title)}</h3>${opts.note ? `<span class="small muted">${opts.note}</span>` : ''}${opts.group || ''}</div>${opts.legend || ''}${svg}${opts.after || ''}`;
+  host.querySelectorAll('[data-tip]').forEach(r => { r.style.cursor = 'default'; r.onmousemove = e => showTip(e, r.dataset.tip.replace(/\n/g, '<br>')); r.onmouseleave = hideTip; });
+  const hv = host.querySelector('rect.hover'), xh = host.querySelector('line.xh');
+  if (hv && series) {
+    hv.onmousemove = e => {
+      const bx = hv.getBoundingClientRect(), m = Math.round(t0 + (e.clientX - bx.left) / bx.width * (t1 - t0));
+      let best = null; series.forEach(p => { if (Math.abs(p[0] - m) <= 3 && (!best || Math.abs(p[0] - m) < Math.abs(best[0] - m))) best = p; });
+      xh.setAttribute('x1', X(m)); xh.setAttribute('x2', X(m)); xh.setAttribute('visibility', 'visible');
+      const act = DATA.jobs.filter(j => j.machine === id && j.start <= m && j.end > m);
+      showTip(e, `<b>${fmt(m)}</b><br>${best ? `GPU use ${best[1] ?? '-'}%` + (best[2] != null ? `, GPU memory ${GB(best[2])}` : '') + (best[3] != null ? `, host memory available ${GB(best[3])}` : '') : 'no sample'}` +
+        (act.length ? '<br>' + act.map(j => `<span style="color:${KIND[j.kind][1]}">■</span> ${esc(j.job)}${j.user !== 'me' && j.user !== 'ollama' ? ' (' + esc(j.user) + ')' : ''}`).join('<br>') : '<br><span class="faint">no jobs</span>'));
+    };
+    hv.onmouseleave = () => { xh.setAttribute('visibility', 'hidden'); hideTip(); };
+  }
+  return host;
+}
+
+function jobTip(j) {
+  return `<b>${esc(j.job)}</b>\n${KIND[j.kind][0]}${j.user !== 'me' ? ', user ' + esc(j.user) : ''}\n${fmt(j.start)} to ${fmt(j.end)}${j.open ? ' (still running)' : ''}, ${dur(j.end - j.start)}` +
+         `\nGPU use while running: ${j.util ?? '-'}%${j.peak_mb ? `, peak GPU memory ${GB(j.peak_mb)}` : ''}${j.pids.length ? '\npid ' + j.pids.join(', ') : ''}${j.cmd ? '\n' + esc(j.cmd.slice(0, 160)) : ''}`;
+}
+
+const JT = Object.assign({ sort: 'start', dir: -1, m: [], k: [], fopen: false }, JSON.parse(localStorage.getItem('jobsUI') || '{}'));
+function jset(k, v) { JT[k] = v; localStorage.setItem('jobsUI', JSON.stringify(JT)); renderHist(); }
+function jsort(k) { if (JT.sort === k) JT.dir = -JT.dir; else { JT.sort = k; JT.dir = 1; } jset('sort', k); }
+function jtog(f, v, on) { JT[f] = on ? JT[f].filter(x => x !== v) : JT[f].concat(v); jset(f, JT[f]); }
+function hcol(k) { COL.has(k) ? COL.delete(k) : COL.add(k); localStorage.setItem('collapsed', JSON.stringify([...COL])); renderHist(); }
+function renderHist() {
+  controls(); hideTip();
+  const t1 = endMin ?? DATA.now_min, t0 = t1 - span, host = $('#hist'), box = document.createDocumentFragment(), y0 = document.scrollingElement.scrollTop;
+  const legend = `<div class="legend">${Object.entries(KIND).map(([k, [l, c]]) => `<span style="--c:${c}">${l}</span>`).join('')}<span style="--c:transparent;--b:1px dashed var(--ink-2)">GPU claim</span></div>`;
+  const all = [];
+  machines().filter(m => m.kind !== 'slurm').forEach(m => {
+    const sampled = DATA.sampled.includes(m.id);
+    const jobs = DATA.jobs.filter(j => j.machine === m.id && j.end >= t0 && j.start <= t1);
+    all.push(...jobs.map(j => ({ ...j, label: m.label })));
+    const byLabel = new Map();
+    jobs.sort((a, b) => a.start - b.start).forEach(j => { const k = j.kind + '|' + j.user + '|' + j.job; if (!byLabel.has(k)) byLabel.set(k, []); byLabel.get(k).push(j); });
+    const grouped = [{ label: 'all runs', sub: '', bars: jobs.slice().sort((a, b) => a.start - b.start).map(j => ({ s: j.start, e: j.end, color: KIND[j.kind][1], tip: jobTip(j) })) }];
+    const lanes = GROUP.has(m.id) ? grouped : [...byLabel.values()].map(js => ({ label: js[0].job, sub: js[0].user !== 'me' && js[0].user !== 'ollama' ? js[0].user : '',
+      bars: js.map(j => ({ s: j.start, e: j.end, color: KIND[j.kind][1], tip: jobTip(j) })) }));
+    const cl = DATA.claims.filter(c => c.machine === m.id && c.end >= t0 && c.start <= t1);
+    if (cl.length) lanes.push({ label: 'GPU claims', bars: cl.map(c => ({ s: c.start, e: c.end, dash: true, tip: `<b>Claim: ${esc(c.job)}</b>\nby ${esc(c.by)}, GPU ${c.gpu}\n${fmt(c.start)} to ${fmt(c.end)}` })) });
+    const ser = sampled ? DATA.series[m.id] || [] : null;
+    const inWin = ser ? ser.filter(p => p[0] >= t0 && p[0] <= t1).length : 0;
+    const used = ser ? ser.filter(p => p[0] >= t0 && p[0] <= t1 && p[1] != null && p[1] >= 10).reduce((a, p) => a + (p[0] < DATA.now_min - 2880 ? 5 : 1), 0) : 0;
+    const note = !sampled ? 'No minute sampler on this machine; run compute.py install-sampler ' + esc(m.id) + '.' :
+                 inWin ? `${used} minutes used` : 'No samples in this period' + (m.kind !== 'local' ? ' (machine off, unreachable, or sampler not installed yet).' : ' (machine off or asleep).');
+    box.appendChild(timeline(m.id, m.label, lanes, ser, t0, t1, { legend, note, after: '', group: `<button class="pgroup" onclick="toggleGroup('${m.id}')" title="Show all runs of this machine on one line">${GROUP.has(m.id) ? 'show each run' : 'group runs'}</button>` }));
+  });
+  machines().filter(m => m.kind === 'slurm').forEach(m => {
+    const hs = (m.history || []).map(h => ({ ...h, s: parseT(h.start), e: parseT(h.end) ?? (h.state === 'RUNNING' ? DATA.now_min : null) }))
+      .filter(h => h.s != null && h.e != null && h.e >= t0 && h.s <= t1).sort((a, b) => a.s - b.s);
+    const ptype = {}; (m.summary || []).forEach(x => { ptype[x.partition] = x.spec || x.type; });
+    const tnames = [...new Set(Object.values(ptype))], PAL = ['var(--k-mine)', 'var(--k-step)', 'var(--k-llm)'];
+    const cls = h => { const i = tnames.indexOf(ptype[h.partition]); return i < 0 || i >= PAL.length ? PAL.length : i; };
+    const CLS = [...tnames.slice(0, PAL.length).map((n, i) => [n, PAL[i]]), ['other', 'var(--ink-3)']];
+    const colour = h => /FAIL|OUT_OF_MEMORY|NODE_FAIL/.test(h.state) ? 'var(--critical)' : CLS[cls(h)][1];
+    const bar = h => ({ s: h.s, e: Math.max(h.e, h.s + 1), color: colour(h),
+      tip: `<b>${esc(h.name)}</b> (job ${esc(h.id)})
+${esc(h.state)} on ${esc(h.partition)} ${esc(h.nodes || '')}
+${esc(h.start)} to ${esc(h.end)}, ${h.hours} h, ${h.gpus} GPU, ${h.gpuHours} GPU-h` });
+    const lanes = GROUP.has(m.id) ? (hs.length ? [{ label: 'all runs', sub: '', bars: hs.map(bar) }] : []) : hs.map(h => ({ label: `${h.name}`, sub: h.id, bars: [bar(h)] }));
+    const used = [...new Set(hs.map(cls))].sort();
+    const bad = hs.some(h => colour(h) === 'var(--critical)');
+    const lg = `<div class="legend">${used.map(k => `<span style="--c:${CLS[k][1]}">${CLS[k][0]}</span>`).join('')}${bad ? '<span style="--c:var(--critical)">failed</span>' : ''}</div>`;
+    const sh = x => /^\d{4}-/.test(x || '') ? x.slice(5) : (x || '');
+    const rows = hs.slice().reverse().map(h => `<tr title="${esc(h.partition)}, ${h.gpus} GPU, ${h.hours} h"><td>${esc(h.id)}</td><td>${esc(h.name)}</td><td>${esc(sh(h.start))}</td><td>${esc(sh(h.end))}</td><td class="num">${h.gpuHours}</td><td>${esc(h.state.toLowerCase())}</td></tr>`).join('');
+    const hc = COL.has('hpc-runs'), after = rows ? `<div class="small" style="margin-top:8px;cursor:pointer" onclick="hcol('hpc-runs')" title="Click to ${hc ? 'show' : 'hide'}"><b>Runs</b> <span class="faint">(${hs.length})</span></div>` + (hc ? '' : `<div style="overflow-x:auto"><table class="small hist"><thead><tr><th>ID</th><th>Name</th><th>Start</th><th>End</th><th class="num">GPU-h</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`) : '';
+    box.appendChild(timeline(m.id, m.label, lanes, null, t0, t1, { legend: lg, after, empty: 'No batch jobs of yours in this period.', group: `<button class="pgroup" onclick="toggleGroup('${m.id}')" title="Show all runs of this machine on one line">${GROUP.has(m.id) ? 'show each run' : 'group runs'}</button>`,
+      note: `${hs.reduce((a, h) => a + Math.max(0, Math.min(h.e, t1) - Math.max(h.s, t0)), 0)} minutes used` }));
+  });
+  const sd = x => fmt(x).slice(5);
+  const JK = { machine: j => j.label.toLowerCase(), job: j => j.job.toLowerCase(), user: j => (j.user === 'me' ? 'you' : j.user).toLowerCase(), start: j => j.start, end: j => j.open ? Infinity : j.end,
+    dur: j => j.end - j.start, util: j => j.util ?? -1, peak: j => j.peak_mb || 0 };
+  const jk = JK[JT.sort] || JK.start, machNames = [...new Set(all.map(j => j.label))], kinds = Object.keys(KIND);
+  const shown = all.filter(j => !JT.m.includes(j.label) && !JT.k.includes(j.kind));
+  const hiddenJ = all.length - shown.length;
+  const rows = shown.sort((a, b) => { const x = jk(a), y = jk(b); return JT.dir * (typeof x === 'number' ? (x === y ? 0 : x < y ? -1 : 1) : String(x).localeCompare(String(y))); }).slice(0, 300).map(j => `<tr><td>${esc(j.label)}</td><td><span style="color:${KIND[j.kind][1]}">■</span> ${esc(j.job)}</td>
+      <td>${esc(j.user === 'me' ? 'you' : j.user)}</td><td>${sd(j.start)}</td><td>${j.open ? '<i>running</i>' : sd(j.end)}</td><td class="num">${dur(j.end - j.start)}</td>
+      <td class="num">${j.util ?? '-'}%</td><td class="num">${j.peak_mb ? GB(j.peak_mb) : '-'}</td></tr>`).join('');
+  const arr = JT.dir > 0 ? ' ▲' : ' ▼';
+  const jth = (k, t, cls = '') => `<th class="${cls}" style="cursor:pointer" onclick="jsort('${k}')" title="Sort by ${t.toLowerCase()}">${t}${JT.sort === k ? arr : ''}</th>`;
+  const chk = (f, v, l, c) => `<label style="display:block;white-space:nowrap"><input type="checkbox" ${JT[f].includes(v) ? '' : 'checked'} onchange="jtog('${f}',this.dataset.v,this.checked)" data-v="${esc(v)}"> ${c ? `<span style="color:${c}">■</span> ` : ''}${esc(l)}</label>`;
+  const jpop = JT.fopen ? `<div style="position:absolute;z-index:5;background:var(--surface,#fff);border:1px solid var(--line,#ccc);border-radius:6px;padding:6px 10px;font-weight:400;box-shadow:0 2px 8px rgba(0,0,0,.2)">
+    ${machNames.map(x => chk('m', x, x)).join('')}<hr style="margin:4px 0;border:0;border-top:1px solid var(--line,#ccc)">${kinds.map(k => chk('k', k, KIND[k][0], KIND[k][1])).join('')}</div>` : '';
+  const jfun = `<span style="cursor:pointer;${hiddenJ ? 'color:var(--accent)' : ''}" onclick="event.stopPropagation();jset('fopen',${!JT.fopen})" title="Filter by machine and kind${hiddenJ ? ' (' + hiddenJ + ' hidden)' : ''}">${FUNNEL}</span>`;
+  const t = document.createElement('div'); t.className = 'panel';
+  t.innerHTML = `<div class="phead"><h3>All jobs</h3></div>` + (all.length ?
+    `<div style="overflow-x:auto"><table class="small hist"><thead><tr><th style="position:relative;white-space:nowrap">${jfun} <span style="cursor:pointer" onclick="jsort('machine')" title="Sort by machine">Machine${JT.sort === 'machine' ? arr : ''}</span>${jpop}</th>${jth('job', 'Job')}${jth('user', 'User')}${jth('start', 'Start')}${jth('end', 'End')}${jth('dur', 'Time', 'num')}${jth('util', 'GPU', 'num')}${jth('peak', 'Peak mem', 'num')}</tr></thead><tbody>${rows}</tbody></table></div>` :
+    '<div class="small faint">No jobs in this period.</div>');
+  box.appendChild(t);
+  // Collapse state is applied before the swap and the page keeps its scroll position, so a redraw does not jump or flicker.
+  [...box.children].forEach(pn => { const h = pn.querySelector('.phead h3'); if (h) collapsible(pn, 'h-' + h.textContent.slice(0, 30)); });
+  const keep = host.offsetHeight; if (keep) host.style.minHeight = keep + 'px';
+  host.replaceChildren(box);
+  document.scrollingElement.scrollTop = y0;
+  host.style.minHeight = '';
+}
+
+function syncTheme() {
+  try {
+    const p = window.parent; if (!p || p === window) return;
+    const cs = p.getComputedStyle(p.document.body), r = document.documentElement;
+    ['--background-primary','--background-secondary','--background-modifier-border','--background-modifier-border-hover','--text-normal','--text-muted','--text-faint','--interactive-accent','--radius-m','--font-interface']
+      .forEach(v => { const x = cs.getPropertyValue(v).trim(); if (x) r.style.setProperty(v, x); });
+    r.dataset.theme = p.document.body.classList.contains('theme-dark') ? 'dark' : 'light';
+  } catch (e) {}
+}
+try { window.parent.document.body && new MutationObserver(syncTheme).observe(window.parent.document.body, { attributes: true, attributeFilter: ['class'] }); } catch (e) {}
+let wired = false;
+function paint() {
+  syncTheme();
+  const y = document.scrollingElement.scrollTop;
+  $('#meta').innerHTML = `<span class="dot" style="background:var(--good)"></span>Last refresh <b>${esc(DATA.updated)}</b>`;
+  renderNow(); renderHist();
+  document.scrollingElement.scrollTop = y;
+}
+// Called by the Obsidian plugin (or the Refresh button) with new data; skips the redraw when nothing changed.
+window.setData = d => { if (!d || (DATA && d.updated === DATA.updated && JSON.stringify(d.queue) === JSON.stringify(DATA.queue) && JSON.stringify(d.active_claims) === JSON.stringify(DATA.active_claims))) return; DATA = d; paint(); };
+async function reloadData() {
+  const a = vaultApp(); if (!a) return false;
+  try { window.setData(JSON.parse(await a.vault.adapter.read(DATA.data_file))); return true; } catch (e) { return false; }
+}
+function init() {
+  $('#refresh').onclick = () => {
+    const req = nodeReq(), b = $('#refresh');
+    if (!req) { $('#meta').textContent = `Refresh needs the Obsidian app. In a terminal: python "${DATA.tool}" status`; return; }
+    b.disabled = true; b.textContent = 'Refreshing...';
+    req('child_process').exec(`"${DATA.python}" "${DATA.tool}" status --quiet`, { windowsHide: true },
+      async err => { b.disabled = false; b.textContent = err ? 'Refresh failed' : 'Refresh'; if (!err && !(await reloadData())) location.reload(); });
+  };
+  document.querySelectorAll('[data-open]').forEach(a => a.onclick = e => { e.preventDefault(); const app = vaultApp(); if (app) app.workspace.openLinkText(a.dataset.open, '', true); });
+  paint();
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (isCompact() !== lastCompact) renderNow(); renderHist(); }, 250); });
+}
+if (DATA) init(); else document.body.insertAdjacentHTML('beforeend', '<p>No data. Run compute.py status.</p>');
+</script>
+</body>
+</html>

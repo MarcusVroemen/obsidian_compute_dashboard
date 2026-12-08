@@ -1,0 +1,52 @@
+{
+  "me": ["your-username-on-the-cluster", "your-username-on-the-gpu-server"],
+  "gpu_specs": [
+    {
+      "pattern": "a10080gb",
+      "name": "A100 80GB",
+      "vram_gb": 80,
+      "bw": "2.0 TB/s",
+      "fp32": 19.5,
+      "tensor": "BF16 312 TFLOPS (dense)",
+      "bf16": true,
+      "rank": 312
+    }
+  ],
+  "machines": [
+    {
+      "id": "workstation",
+      "label": "Workstation",
+      "kind": "local",
+      "use": "free",
+      "owner": "You",
+      "rules": "Write your own rules here. They show when you hover over the policy badge.",
+      "sampler": { "job_dirs": [] },
+      "storage": [ { "label": "Disk", "path": "C:\\" } ]
+    },
+    {
+      "id": "gpu-server",
+      "label": "GPU server",
+      "kind": "ssh",
+      "host": "gpu-server",
+      "use": "shared",
+      "owner": "Your group",
+      "rules": "Example: one GPU job at a time.",
+      "mirror": true,
+      "mirror_dir": "~/compute",
+      "sampler": { "job_dirs": [] },
+      "storage": [ { "label": "Disk /", "path": "/" }, { "label": "Models", "path": "~/models", "du": 0 } ]
+    },
+    {
+      "id": "cluster",
+      "label": "University cluster",
+      "kind": "slurm",
+      "host": "cluster.example.edu",
+      "use": "shared",
+      "owner": "University",
+      "partitions": ["gpu1.q", "gpu2.q"],
+      "rules": "Example: keep jobs reasonable in number; this is shared compute.",
+      "mirror": false,
+      "storage": [ { "label": "Home", "path": "~" } ]
+    }
+  ]
+}
