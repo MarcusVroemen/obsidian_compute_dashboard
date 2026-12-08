@@ -245,7 +245,7 @@ function storageBlock(m) {
     return `<tr><td>${esc(i.label)}</td><td><span class="bar"><i style="width:${pct}%"></i></span>${fmtB(i.used)} of ${fmtB(i.total)}${i.label.startsWith('Home') ? ' <span class="faint">(whole shared filesystem)</span>' : ''}</td>
       <td class="small">${fmtB(i.avail)} free${own}${parts ? `<br><span class="faint">${parts}</span>` : ''}</td></tr>`;
   }).join('');
-  return `<details style="margin-top:8px"><summary class="small"><b>Storage</b> <span class="faint">(rough, updated ${esc(st.t.slice(5))}, about every 6 h)</span></summary>
+  return `<details style="margin-top:8px"><summary class="small"><b>Storage</b> <span class="faint">(updated ${esc(st.t)})</span></summary>
     <table class="small"><tbody>${rows}</tbody></table></details>`;
 }
 
@@ -273,7 +273,7 @@ function hpcPanel(m) {
     <table><thead><tr><th>GPU</th><th>Partition</th><th>Free now</th><th class="num">Waiting jobs</th><th class="num">Yours</th><th>Host memory free (best node)</th></tr></thead><tbody>${rows}</tbody></table>
     ${storageBlock(m)}
     <div class="small qhead" style="margin-top:8px;cursor:pointer" data-qcol="1"><b>Your jobs in the queue now</b>${jobs ? ` <span class="faint">(${(m.jobs || []).length})</span>` : ''}</div>
-    ${jobs && !COL.has('hpc-jobs') ? `<table class="small"><thead><tr><th>ID</th><th>Name</th><th>State</th><th>Time</th><th>Partition</th><th>Reason or node</th></tr></thead><tbody>${jobs}</tbody></table>` : '<div class="small faint">None.</div>'}
+    ${jobs && !COL.has('hpc-jobs') ? `<table class="small"><thead><tr><th>ID</th><th>Name</th><th>State</th><th>Time</th><th>Partition</th><th>Reason or node</th></tr></thead><tbody>${jobs}</tbody></table>` : ''}
     </div>`;
 }
 
