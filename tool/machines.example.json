@@ -1,4 +1,6 @@
 {
+  "claude_usage": { "enabled": false, "ttl_min": 5 },
+  "llm_services": [],
   "me": ["your-username-on-the-cluster", "your-username-on-the-gpu-server"],
   "gpu_specs": [
     {

@@ -392,6 +392,236 @@ def vpn_text(v):
     return f"eduVPN down (session ended {v['expires'] or '?'}); renew it in the eduVPN app. Machines behind it may be fine"
 
 
+# ---------- Claude plan usage (optional, off by default) ----------
+# Shows how much of the 5-hour and weekly limit of a Claude subscription (Pro, Max, Team) is used. It needs the login
+# that Claude Code keeps in ~/.claude/.credentials.json and Anthropic's usage endpoint, which Anthropic does not
+# document, so it can change; then the section shows "usage unavailable". API-key logins have no such limits.
+# Rules for the token: it is read per request into a local variable, never stored, logged or written to a file;
+# it goes only to api.anthropic.com over HTTPS without redirects; errors give a short text only; the tool never
+# refreshes it (a refresh could replace the login that Claude Code uses; open Claude Code to renew it).
+# Registry (top level, all optional):
+#   "claude_usage": {"enabled": true, "credentials": "~/.claude/.credentials.json", "ttl_min": 5,
+#                    "windows": [{"key": "five_hour", "label": "5-hour"}, {"key": "seven_day", "label": "Weekly"}]}
+# "windows" may be "auto": every block in the reply that has a "utilization" value. The expanded view also shows the
+# separate per-model limits (Opus, Sonnet) when the plan has them, and the weekly share per product (Claude Code, chats).
+CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+CLAUDE_WINDOWS = [{"key": "five_hour", "label": "5-hour"}, {"key": "seven_day", "label": "Weekly"}]
+
+
+def _claude_creds_path(cfg):
+    if cfg.get("credentials"):
+        return pathlib.Path(os.path.expanduser(cfg["credentials"]))
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (pathlib.Path(base) if base else pathlib.Path.home() / ".claude") / ".credentials.json"
+
+
+def _claude_fetch(cfg):
+    """Returns (windows, error). The token never leaves this function."""
+    import urllib.request, urllib.error
+    try:
+        raw = json.loads(_claude_creds_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "no Claude login found (needs a subscription login of Claude Code; see README)"
+    oauth = raw.get("claudeAiOauth", raw) if isinstance(raw, dict) else {}
+    token, exp = oauth.get("accessToken"), oauth.get("expiresAt")
+    if not token:
+        return None, "no Claude login found"
+    if isinstance(exp, (int, float)) and exp < time.time() * 1000:
+        return None, "login expired: open Claude Code once to renew it"
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    req = urllib.request.Request(CLAUDE_USAGE_URL, headers={"Authorization": "Bearer " + token, "anthropic-beta": "oauth-2025-04-20",
+                                                              "Accept": "application/json", "User-Agent": "compute-dashboard"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=8) as r:
+            body = json.load(r)
+    except urllib.error.HTTPError as e:
+        return None, f"usage unavailable (HTTP {e.code})"
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return None, f"usage unavailable ({type(e).__name__})"
+    finally:
+        token = None
+    if not isinstance(body, dict):
+        return None, "usage unavailable (unknown format)"
+
+    def block(key, label):
+        b = body.get(key)
+        if not isinstance(b, dict) or not isinstance(b.get("utilization"), (int, float)):
+            return None
+        return {"key": key, "label": label, "pct": round(float(b["utilization"]), 1), "resets": _local_minute(b.get("resets_at"))}
+
+    spec = cfg.get("windows", CLAUDE_WINDOWS)
+    if spec == "auto":
+        spec = [{"key": k, "label": k.replace("_", " ")} for k in body]
+    wins = [x for x in (block(w["key"], w.get("label", w["key"])) for w in spec) if x]
+    # Separate limits per model (some plans have them): seven_day_opus, seven_day_sonnet. Null when the plan has none.
+    models = [x for x in (block(k, k.rsplit("_", 1)[-1].title()) for k in body if re.fullmatch(r"seven_day_(opus|sonnet|haiku)", k)) if x]
+    # Share of the weekly use per product (Claude Code, Chats, Cowork, other). Not per model: the endpoint gives no model counts.
+    rows = (body.get("seven_day_breakdown") or {}).get("rows") if isinstance(body.get("seven_day_breakdown"), dict) else None
+    split = [{"name": str(r.get("display_name") or r.get("key"))[:40], "share": r.get("percent"), "of_limit": r.get("percent_of_limit")}
+             for r in rows or [] if isinstance(r, dict) and isinstance(r.get("percent"), (int, float))]
+    if not wins:
+        return None, "usage unavailable (unknown format)"
+    return {"windows": wins, "models": models, "split": split}, ""
+
+
+def _local_minute(s):
+    try:
+        return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone().replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, AttributeError):
+        return None
+
+
+def claude_usage(reg, force=False):
+    cfg = reg.get("claude_usage")
+    if not isinstance(cfg, dict) or not cfg.get("enabled"):
+        return None
+    prev = None
+    try:
+        prev = json.loads(STATUS.read_text(encoding="utf-8")).get("claude")
+    except (OSError, ValueError):
+        pass
+    if prev and prev.get("ok") and not force:
+        try:
+            if (dt.datetime.now() - dt.datetime.strptime(prev["checked"], "%Y-%m-%d %H:%M")).total_seconds() < cfg.get("ttl_min", 5) * 60:
+                return prev
+        except (KeyError, ValueError):
+            pass
+    data, err = _claude_fetch(cfg)
+    if data:
+        return {"ok": True, "checked": now(), **data}
+    keep = {k: (prev or {}).get(k, []) for k in ("windows", "models", "split")}
+    return {"ok": False, "checked": now(), "error": err, **keep, "last_ok": (prev or {}).get("checked") if (prev or {}).get("ok") else (prev or {}).get("last_ok")}
+
+
+def claude_text(c):
+    if not c:
+        return ""
+    ws = "; ".join(f"{w['label']} {w['pct']:g}%" + (f" (resets {w['resets']})" if w.get("resets") else "") for w in c.get("windows", []))
+    return ws if c.get("ok") else f"Claude usage: {c.get('error', 'unavailable')}" + (f"; last known: {ws}" if ws else "")
+
+
+# ---------- LLM services (optional) ----------
+# Shows an LLM endpoint with an OpenAI-compatible API (a hosted gateway, vLLM, Ollama, LiteLLM): whether it answers
+# and which models it lists. Registry (top level), a list of entries:
+#   "llm_services": [{"id": "gw", "label": "LLM gateway", "via": "gpu-server", "env_file": "~/.env",
+#                     "url_var": "LLM_BASE_URL", "key_var": "LLM_API_KEY", "ttl_min": 10,
+#                     "commands": [], "model": null, "headers": {}}]
+# "via" is an ssh alias: the probe runs on that machine, reads the key there and only the reply comes back (the key never
+# reaches this computer). Without "via" the probe runs here; the key then comes from env_file or from the environment
+# variable named by key_var. "commands" are optional chat messages whose reply is shown (the tables in it become tables
+# in the dashboard); use them only for a gateway that answers such commands itself, since any other endpoint treats them
+# as a normal prompt and uses tokens. "headers" are extra request headers for /models. The endpoint must be your own.
+LLM_PROBE = r'''
+import os, json, urllib.request
+cfg = json.loads(__CFG__)
+env = dict(os.environ)
+try:
+    for l in open(os.path.expanduser(cfg["env_file"])):
+        if "=" in l and not l.lstrip().startswith("#"):
+            k, v = l.strip().split("=", 1); env[k] = v.strip().strip("'\"")
+except (OSError, KeyError, TypeError):
+    pass
+out = {}
+try:
+    base, key = env[cfg["url_var"]].rstrip("/"), env.get(cfg["key_var"], "")
+    if not base.endswith("/v1"): base += "/v1"
+    def req(path, body=None, hdr=None):
+        h = {"Content-Type": "application/json", **(hdr or {})}
+        if key: h["Authorization"] = "Bearer " + key
+        r = urllib.request.Request(base + path, data=json.dumps(body).encode() if body else None, headers=h)
+        return json.load(urllib.request.urlopen(r, timeout=40))
+    ids = [x["id"] for x in req("/models", hdr=cfg.get("headers"))["data"]]
+    out["ids"] = ids
+    out["replies"] = {}
+    for c in cfg.get("commands") or []:
+        m = cfg.get("model") or ids[0]
+        out["replies"][c] = req("/chat/completions", {"model": m, "messages": [{"role": "user", "content": c}]})["choices"][0]["message"]["content"][:20000]
+except KeyError as e:
+    out = {"error": "setting not found: " + str(e)[:40]}
+except Exception as e:
+    out = {"error": type(e).__name__ + (" HTTP " + str(e.code) if hasattr(e, "code") else "")}
+print("LLM|" + json.dumps(out))
+'''
+
+
+def _md_tables(text):
+    """Markdown tables as [(heading, [row dict])]."""
+    out, head, hdr, rows = [], "", None, []
+    def close():
+        nonlocal hdr, rows
+        if hdr and rows:
+            out.append((head, rows))
+        hdr, rows = None, []
+    for l in text.splitlines():
+        if l.startswith("|"):
+            cells = [c.strip().strip("`") for c in l.strip().strip("|").split("|")]
+            if hdr is None:
+                hdr = cells
+            elif not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                rows.append(dict(zip(hdr, cells)))
+        else:
+            close()
+            m = re.match(r"#+\s*`?([^`]+)`?\s*$", l)
+            if m:
+                head = m.group(1).strip()
+    close()
+    return out
+
+
+def probe_llm_services(reg, force=False):
+    try:
+        old = {s["id"]: s for s in json.loads(STATUS.read_text(encoding="utf-8")).get("llm_services", [])}
+    except (OSError, ValueError, KeyError):
+        old = {}
+    res = []
+    for sv in reg.get("llm_services") or []:
+        prev = old.get(sv["id"])
+        if prev and not prev.get("error") and not force:
+            try:
+                if (dt.datetime.now() - dt.datetime.strptime(prev["checked"], "%Y-%m-%d %H:%M")).total_seconds() < sv.get("ttl_min", 10) * 60:
+                    res.append(prev); continue
+            except ValueError:
+                pass
+        cfg = {"env_file": sv.get("env_file", ""), "url_var": sv.get("url_var", "LLM_BASE_URL"), "key_var": sv.get("key_var", "LLM_API_KEY"),
+               "headers": sv.get("headers") or {}, "commands": sv.get("commands") or [], "model": sv.get("model")}
+        script = LLM_PROBE.replace("__CFG__", repr(json.dumps(cfg)))
+        rc, o, e = ssh(sv["via"], "python3 - <<'PY_EOF'" + script + "PY_EOF\n", 90) if sv.get("via") else run([sys.executable, "-"], script, 90)
+        line = next((l for l in o.splitlines() if l.startswith("LLM|")), None)
+        try:
+            raw = json.loads(line[4:]) if line else {"error": "no answer (is the host reachable?)"}
+        except ValueError:
+            raw = {"error": "unreadable reply"}
+        base = {"id": sv["id"], "label": sv.get("label", sv["id"]), "checked": now()}
+        if raw.get("error"):
+            res.append({**{k: v for k, v in (prev or {}).items() if k != "error"}, **base, "error": raw["error"], "stale": bool(prev)})
+        else:
+            res.append({**base, "models": raw.get("ids", []),
+                        "replies": [{"command": c, "tables": [{"heading": h, "rows": r} for h, r in _md_tables(t)], "text": t if not _md_tables(t) else ""}
+                                    for c, t in (raw.get("replies") or {}).items()]})
+    return res
+
+
+def llm_services_md(st):
+    L = []
+    for s in st.get("llm_services") or []:
+        L += ["", f"## {s['label']}", ""]
+        if s.get("error"):
+            L.append(f"Not reachable: {s['error']}")
+            continue
+        L.append(f"{len(s['models'])} models: {', '.join(s['models'][:12])}{' ...' if len(s['models']) > 12 else ''}")
+        for rp in s["replies"]:
+            for tb in rp["tables"]:
+                cols = list(tb["rows"][0])
+                L += ["", f"**{tb['heading'] or rp['command']}**", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+                L += ["| " + " | ".join(str(r.get(c, "")) for c in cols) + " |" for r in tb["rows"]]
+            if rp["text"]:
+                L += ["", rp["text"]]
+    return "\n".join(L) + "\n" if L else ""
+
+
 # ---------- history and usage ----------
 
 def history_line(r):
@@ -495,6 +725,8 @@ def summary_md(st):
     need = [r["label"] for r in st["machines"] if r.get("vpn")]
     if st.get("vpn") and need:
         L += ["", f"Network: {vpn_text(st['vpn'])}. Needed from the laptop for: {', '.join(need)}. Machines that are not behind it do not need it."]
+    if st.get("claude"):
+        L += ["", "## Claude plan usage", "", claude_text(st["claude"]) + f" (checked {st['claude']['checked']})"]
     L += ["", "## Rules per machine", ""]
     L += [f"- **{r['label']}** ({r['use']}): {r.get('rules') or '-'}" for r in st["machines"]]
     cs = active_claims()
@@ -628,6 +860,19 @@ def write_status(results, fresh=None):
         for r in results:
             if r["id"] in need and (vpn["connected"] or not r.get("reachable")):  # on the campus network a down VPN is irrelevant
                 r["vpn"] = vpn_text(vpn)
+    try:
+        cl = claude_usage(reg, FORCE_STORAGE)
+    except Exception as e:  # a usage problem must never break the status; the message holds no token
+        cl = {"ok": False, "checked": now(), "error": f"usage unavailable ({type(e).__name__})", "windows": []}
+    if cl:
+        st["claude"] = cl
+    try:
+        ls = probe_llm_services(reg, FORCE_STORAGE)
+    except Exception as e:  # an endpoint problem must never break the status
+        print(f"llm services failed: {type(e).__name__}", file=sys.stderr)
+        ls = []
+    if ls:
+        st["llm_services"] = ls
     OUT.mkdir(parents=True, exist_ok=True); HIST.mkdir(exist_ok=True)
     add_storage(reg, results)
     with open(HIST / f"{dt.date.today():%Y-%m}.jsonl", "a", encoding="utf-8") as f:
@@ -638,7 +883,7 @@ def write_status(results, fresh=None):
     for r in results:
         r["usage24"] = use.get(r["id"])
     STATUS.write_text(json.dumps(st, indent=1, ensure_ascii=False), encoding="utf-8")
-    md = summary_md(st)
+    md = summary_md(st) + llm_services_md(st)
     SUMMARY.write_text(md, encoding="utf-8")
     try:
         write_dashboard(st)
@@ -853,6 +1098,10 @@ def brief(st):
     L.append("Active claims: " + ("; ".join(f"{c['machine']} GPU {c['gpu']} by {c['by']} for '{c['job']}' until {c['until']}" for c in cs) if cs else "none") + ".")
     if st.get("vpn") and any(r.get("vpn") for r in st["machines"]):
         L.append(f"Network: {vpn_text(st['vpn'])} (from this computer to the machines that need it).")
+    if st.get("claude"):
+        L.append("Claude plan usage: " + claude_text(st["claude"]) + ".")
+    for s in st.get("llm_services") or []:
+        L.append(f"LLM service {s['label']}: " + (f"not reachable ({s['error']})" if s.get("error") else f"{len(s['models'])} models listed (details in status.md)") + ".")
     L.append("Rules per machine: see status.md.")
     return "\n".join(L) + "\n"
 
@@ -1039,7 +1288,7 @@ def write_dashboard(st, days=14):
     data = {"updated": st["updated"], "now_min": tmin(now()), "days": days, "python": sys.executable, "tool": str(HERE / "compute.py"),
             "vault_rel_permission": {m["id"]: m.get("permission_file") for m in reg["machines"] if m.get("permission_file")},
             "machines": st["machines"], "series": {}, "jobs": [], "claims": claim_runs(days), "active_claims": active_claims(),
-            "specs": [dict(s, pattern=p) for p, s in SPECS], "sampled": [], "queue": q_view(), "vpn": st.get("vpn")}
+            "specs": [dict(s, pattern=p) for p, s in SPECS], "sampled": [], "queue": q_view(), "vpn": st.get("vpn"), "claude": st.get("claude"), "llm_services": st.get("llm_services", [])}
     for m in reg["machines"]:
         if m.get("reserve") and m["kind"] != "slurm":
             try:

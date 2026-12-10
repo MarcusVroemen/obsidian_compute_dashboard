@@ -14,6 +14,8 @@ const DEFAULTS = {
   tool: 'Compute/compute.py',
   python: 'python',
   barMinutes: 1,
+  narrowWidth: 300,         // sidebar width in px for the narrow preset
+  widePercent: 33,          // sidebar width as % of the window for the wide preset
 };
 // Obsidian variables passed on to the page so it follows the active theme.
 const THEME_VARS = ['--background-primary', '--background-secondary', '--background-modifier-border', '--background-modifier-border-hover',
@@ -27,7 +29,13 @@ class ComputeView extends ItemView {
 
   async onOpen() {
     this.contentEl.addClass('compute-dashboard-view');
-    this.addAction('refresh-cw', 'Refresh status', () => this.plugin.refresh());
+    // One top line: the sync button and the last refresh time sit in the view header (the page hides its own toolbar here).
+    this.addAction('columns', 'Sidebar width: narrow or wide', () => this.plugin.toggleWidth(this));
+    this.refreshBtn = this.addAction('refresh-cw', 'Refresh status', () => this.plugin.refresh());
+    const host = this.containerEl.querySelector('.view-header-title-container');
+    if (host) this.metaEl = host.createEl('span', { cls: 'compute-meta' });
+    this.refreshBtn.toggleClass('is-refreshing', !!this.plugin.refreshing);
+    this.updateMeta();
     this.frame = this.contentEl.createEl('iframe', { cls: 'compute-dashboard-frame' });
     this.frame.addEventListener('load', () => this.syncTheme());
     await this.load();
@@ -44,7 +52,16 @@ class ComputeView extends ItemView {
     this.frame.srcdoc = await adapter.read(s.page);
   }
 
+  async updateMeta() {
+    if (!this.metaEl) return;
+    try {
+      const st = JSON.parse(await this.app.vault.adapter.read(this.plugin.settings.statusFile));
+      this.metaEl.setText('Last refresh ' + st.updated);
+    } catch (e) { this.metaEl.setText('No status'); }
+  }
+
   async update() {
+    this.updateMeta();
     const win = this.frame && this.frame.contentWindow;
     if (!win || typeof win.setData !== 'function') return;
     try { win.setData(JSON.parse(await this.app.vault.adapter.read(this.plugin.settings.dataFile))); } catch (e) { /* keep the old view */ }
@@ -64,6 +81,8 @@ module.exports = class ComputePlugin extends Plugin {
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     this.registerView(VIEW, leaf => new ComputeView(leaf, this));
     this.addCommand({ id: 'open', name: 'Open dashboard', callback: () => this.open() });
+    this.addCommand({ id: 'narrow', name: 'Sidebar width: narrow', callback: () => this.setWidth('narrow') });
+    this.addCommand({ id: 'wide', name: 'Sidebar width: wide', callback: () => this.setWidth('wide') });
     this.addCommand({ id: 'refresh', name: 'Refresh status now', callback: () => this.refresh() });
     this.applyChrome();
     this.addSettingTab(new ComputeSettings(this.app, this));
@@ -108,14 +127,34 @@ module.exports = class ComputePlugin extends Plugin {
     ws.revealLeaf(leaf);
   }
 
+  // Snap the sidebar that holds the dashboard to a preset width. Uses Obsidian's internal split size, which can change between versions.
+  setWidth(mode, view) {
+    const ws = this.app.workspace, leaf = (view && view.leaf) || ws.getLeavesOfType(VIEW)[0];
+    const root = leaf && leaf.getRoot();
+    if (!root || (root !== ws.rightSplit && root !== ws.leftSplit)) { new Notice('Compute: the width presets work for a dashboard in a sidebar'); return; }
+    const s = this.settings, px = mode === 'wide' ? Math.round(window.innerWidth * s.widePercent / 100) : s.narrowWidth;
+    root.size = px;
+    if (root.containerEl) root.containerEl.style.width = px + 'px';
+    ws.trigger('resize');
+    ws.requestSaveLayout();
+  }
+
+  toggleWidth(view) {
+    const root = view.leaf.getRoot(), now = root && root.containerEl ? root.containerEl.getBoundingClientRect().width : 0;
+    const s = this.settings, mid = (s.narrowWidth + window.innerWidth * s.widePercent / 100) / 2;
+    this.setWidth(now > mid ? 'narrow' : 'wide', view);
+  }
+
   refresh() {
     if (this.refreshing) return;
     const s = this.settings, base = this.app.vault.adapter.getBasePath();
     const { execFile } = require('child_process');
     this.refreshing = true;
+    this.views().forEach(v => v.refreshBtn && v.refreshBtn.addClass('is-refreshing'));
     const note = new Notice('Compute: refreshing status', 0);
     execFile(s.python, [base + '/' + s.tool, 'status', '--quiet'], { windowsHide: true, timeout: 120000 }, err => {
       this.refreshing = false; note.hide();
+      this.views().forEach(v => v.refreshBtn && v.refreshBtn.removeClass('is-refreshing'));
       new Notice(err ? 'Compute: refresh failed (' + (err.code || err.message) + ')' : 'Compute: status updated');
     });
   }
@@ -150,6 +189,11 @@ class ComputeSettings extends PluginSettingTab {
       .onChange(async v => { p.settings.side = v; await save(); }));
     new Setting(c).setName('Left icon bar button').addToggle(t => t.setValue(p.settings.ribbon).onChange(async v => { p.settings.ribbon = v; await save(); }));
     new Setting(c).setName('Status bar summary').setDesc('One line with GPU state; click it to open the dashboard.').addToggle(t => t.setValue(p.settings.statusBar).onChange(async v => { p.settings.statusBar = v; await save(); }));
+
+    new Setting(c).setName('Sidebar width presets').setHeading();
+    const num = (name, desc, key) => new Setting(c).setName(name).setDesc(desc).addText(t => t.setValue(String(p.settings[key])).onChange(async v => { const n = parseInt(v, 10); if (n > 0) { p.settings[key] = n; await save(); } }));
+    num('Narrow width (px)', 'Width of the narrow preset.', 'narrowWidth');
+    num('Wide width (% of window)', 'Width of the wide preset.', 'widePercent');
 
     new Setting(c).setName('Files and tool').setHeading();
     text('Dashboard page', 'Vault path of the generated HTML page.', 'page');

@@ -30,6 +30,7 @@
          font: 14px/1.45 var(--font-interface, -apple-system, "Segoe UI", system-ui, sans-serif); max-width: 1400px; }
   @media (min-width: 1500px) { body { padding-left: 32px; padding-right: 32px; } }
   h1 { font-size: 20px; margin: 0; }
+  body.embedded header.toolbar { display: none; }
   header.toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 0 0 10px; }
   button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   h2 { font-size: 16px; margin: 30px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
@@ -54,6 +55,8 @@
   .spec { border-bottom: 1px dotted var(--ink-3); cursor: help; font-weight: 600; }
   .bar { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: var(--line); vertical-align: middle; margin-right: 6px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--ink-2); border-radius: 3px; }
+  .cbars { display: flex; flex-wrap: wrap; gap: 0 16px; } .cbars > div { flex: 1 1 150px; min-width: 0; }
+  body.compact .cbars { flex-direction: column; gap: 0; } body.compact .cbars > div { flex: 0 0 auto; }
   .slot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 2px 0 0; border: 1px solid var(--ink-3); }
   .slot.used { background: var(--ink-3); } .slot.mine { background: var(--k-mine); border-color: var(--k-mine); }
   .chip { display: inline-block; font-size: 12px; padding: 0 7px; border-radius: 4px; margin: 1px 4px 1px 0; border-left: 4px solid; background: var(--surface-0); }
@@ -93,6 +96,7 @@
 <h2>History</h2>
 <div class="controls" id="controls"></div>
 <div id="hist"></div>
+<div id="svc"></div>
 <div id="tip"></div>
 
 <script>
@@ -310,6 +314,58 @@ function compactPanel(m) {
   body += q.map(x => `<div class="job">${dot(x.state === 'running' ? 'var(--k-mine)' : 'var(--ink-3)')}${esc(x.job)}<span class="faint">${esc(x.state)}${x.prog && x.prog.total ? ' ' + Math.round(100 * (x.prog.done || 0) / x.prog.total) + '%' : ''}</span></div>`).join('');
   return `<div class="panel cp"><div class="row"><span class="name">${dot('var(--good)')}${esc(m.label)}</span></div>${body}</div>`;
 }
+const SVO = new Set(JSON.parse(localStorage.getItem('svcOpen') || '[]'));    // opened cards
+const SVX = new Set(JSON.parse(localStorage.getItem('svcSubClosed') || '[]')); // closed sub-headers (open by default)
+function svcToggle(k, sub) { const S = sub ? SVX : SVO; S.has(k) ? S.delete(k) : S.add(k); localStorage.setItem(sub ? 'svcSubClosed' : 'svcOpen', JSON.stringify([...S])); renderSvc(); }
+function fmtReset(s) {
+  if (!s) return '';
+  const d = new Date(s.replace(' ', 'T'));
+  return 'resets ' + (isNaN(d) ? s : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', ''));
+}
+// CLAUDE card: collapsed = one bar per limit window (side by side, stacked in a narrow view); expanded = split and model limits.
+function claudeCard() {
+  const c = DATA.claude; if (!c) return '';
+  const open = SVO.has('claude'), ws = c.windows || [], md = c.models || [], sp = c.split || [];
+  const status = c.ok ? `<span class="small"><span class="dot" style="background:var(--good)"></span>online</span>`
+                      : `<span class="small" style="color:var(--critical)"><span class="dot" style="background:var(--critical)"></span>unavailable</span>`;
+  const bars = ws.map(w => {
+    const p = Math.min(100, Math.round(w.pct)), col = w.pct >= 90 ? 'var(--critical)' : w.pct >= 75 ? 'var(--warning)' : '';
+    return `<div><div class="bar" style="display:block;width:100%;height:8px;margin:8px 0 2px" title="${p}% of the ${esc(w.label)} limit used"><i style="width:${p}%${col ? ';background:' + col : ''}"></i></div>` +
+      `<div class="small muted" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 12px"><span>${p}% of ${esc(w.label.toLowerCase())} limit used</span><span>${esc(fmtReset(w.resets))}</span></div></div>`;
+  }).join('');
+  const head = `<div class="row" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;align-items:baseline"><h3 style="margin:0">CLAUDE</h3>${status}</div><div class="cbars">${bars}</div>`;
+  let body = '';
+  if (open) {
+    const sub = (key, title, inner) => { const k = 'claude:' + key, op = !SVX.has(k);
+      return `<div style="margin-top:10px"><div class="ctitle small" style="font-weight:600" onclick="svcToggle('${k}', 1)">${op ? '&#9662;' : '&#9656;'} ${title}</div>${op ? `<div style="overflow-x:auto;margin-top:4px">${inner}</div>` : ''}</div>`; };
+    const split = sp.length ? `<table><thead><tr><th>Product</th><th>Share of weekly use</th><th>Of weekly limit</th></tr></thead><tbody>` +
+      sp.map(r => `<tr><td>${esc(r.name)}</td><td>${Math.round(r.share)}%</td><td>${r.of_limit == null ? '-' : Math.round(r.of_limit) + '%'}</td></tr>`).join('') + `</tbody></table>`
+      : '<div class="small faint">The usage endpoint gave no split.</div>';
+    const mod = md.length ? `<table><thead><tr><th>Model</th><th>Weekly limit used</th><th>Resets</th></tr></thead><tbody>` +
+      md.map(m => `<tr><td>${esc(m.label)}</td><td>${Math.round(m.pct)}%</td><td>${esc(fmtReset(m.resets).replace('resets ', ''))}</td></tr>`).join('') + `</tbody></table>`
+      : '';
+    body = `<div style="margin-top:6px">` + (c.ok ? '' : `<p class="small" style="color:var(--critical)">${esc(c.error || '')}${ws.length ? ' (last good data shown)' : ''}</p>`) +
+      (c.ok || ws.length ? sub('split', 'Weekly use by product', split) + (md.length ? sub('mod', 'Limits per model', mod) : '') : '') + `</div>`;
+  }
+  return `<div class="panel"><div class="ctitle" style="cursor:pointer" onclick="svcToggle('claude')" title="Click to ${open ? 'collapse' : 'expand'}">${head}</div>${body}</div>`;
+}
+function llmCards() {
+  return (DATA.llm_services || []).map(s => {
+    const dotc = s.error ? 'var(--serious)' : 'var(--good)';
+    if (s.error) return `<div class="panel"><div class="row"><span class="name">${dot(dotc)}${esc(s.label)}</span></div><div class="small" style="color:var(--serious)">${esc(s.error)}</div></div>`;
+    const models = (s.models || []).map(m => `<span class="chip">${esc(m)}</span>`).join(' ');
+    const tables = (s.replies || []).map(rp => (rp.tables || []).map(tb => {
+      const cols = Object.keys(tb.rows[0] || {});
+      return `<div class="small" style="font-weight:600;margin-top:8px">${esc(tb.heading || rp.command)}</div><div style="overflow-x:auto"><table class="small"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${tb.rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c] == null ? '' : r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }).join('') + (rp.text ? `<pre class="small">${esc(rp.text)}</pre>` : '')).join('');
+    return `<div class="panel"><div class="row"><span class="name">${dot(dotc)}${esc(s.label)}</span><span class="small faint">${(s.models || []).length} models</span></div><div class="small">${models}</div>${tables}</div>`;
+  }).join('');
+}
+function renderSvc() {
+  const box = $('#svc'); if (!box) return;
+  const cards = claudeCard() + llmCards();
+  box.innerHTML = cards ? '<h2>LLMs</h2>' + cards : '';
+}
 let lastCompact = null;
 function renderNow() {
   const c = isCompact(); document.body.classList.toggle('compact', c); lastCompact = c;
@@ -516,7 +572,7 @@ function paint() {
   syncTheme();
   const y = document.scrollingElement.scrollTop;
   $('#meta').innerHTML = `<span class="dot" style="background:var(--good)"></span>Last refresh <b>${esc(DATA.updated)}</b>`;
-  renderNow(); renderHist();
+  renderNow(); renderHist(); renderSvc();
   document.scrollingElement.scrollTop = y;
 }
 // Called by the Obsidian plugin (or the Refresh button) with new data; skips the redraw when nothing changed.
@@ -526,6 +582,7 @@ async function reloadData() {
   try { window.setData(JSON.parse(await a.vault.adapter.read(DATA.data_file))); return true; } catch (e) { return false; }
 }
 function init() {
+  if (window.parent !== window && vaultApp()) document.body.classList.add('embedded');
   $('#refresh').onclick = () => {
     const req = nodeReq(), b = $('#refresh');
     if (!req) { $('#meta').textContent = `Refresh needs the Obsidian app. In a terminal: python "${DATA.tool}" status`; return; }
